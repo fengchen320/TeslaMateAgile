@@ -1,5 +1,7 @@
 # TeslaMateAgile
 
+> **Fork features:** This fork supports multiple geofence IDs in one instance (`TeslaMate__GeofenceIds`) and season/month-aware weekly pricing (`3-6,10-11@Mon-Sun=...`). See the sections below.
+
 ## Description
 This app will automatically update your cost for charge sessions in TeslaMate within a specified geofence (usually home) using data from your smart electricity tariff.
 
