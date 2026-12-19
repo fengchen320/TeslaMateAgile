@@ -854,6 +854,59 @@ public class PriceManagerTests
         });
     }
 
+    [Test]
+    public async Task PriceManager_Update_PricesChargesInAllConfiguredGeofences()
+    {
+        using var context = CreateMultipleGeofenceProcesses();
+
+        await RunUpdateWithGeofences(context, geofenceId: null, geofenceIds: new List<int> { 1, 4 });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(context.ChargingProcesses.Single(x => x.Id == 1).Cost, Is.Not.Null, "the charge in geofence 1 should have been priced");
+            Assert.That(context.ChargingProcesses.Single(x => x.Id == 2).Cost, Is.Not.Null, "the charge in geofence 4 should have been priced");
+            Assert.That(context.ChargingProcesses.Single(x => x.Id == 3).Cost, Is.Null, "the charge in an unconfigured geofence should have been left alone");
+            Assert.That(context.ChargingProcesses.Single(x => x.Id == 4).Cost, Is.Null, "the charge outside any geofence should have been left alone");
+        });
+    }
+
+    [Test]
+    public async Task PriceManager_Update_CombinesGeofenceIdsWithLegacyGeofenceId()
+    {
+        using var context = CreateMultipleGeofenceProcesses();
+
+        await RunUpdateWithGeofences(context, geofenceId: 1, geofenceIds: new List<int> { 4 });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(context.ChargingProcesses.Single(x => x.Id == 1).Cost, Is.Not.Null, "the charge in the legacy geofence should have been priced");
+            Assert.That(context.ChargingProcesses.Single(x => x.Id == 2).Cost, Is.Not.Null, "the charge in the additional geofence should have been priced");
+            Assert.That(context.ChargingProcesses.Single(x => x.Id == 3).Cost, Is.Null, "the charge in an unconfigured geofence should have been left alone");
+        });
+    }
+
+    [Test]
+    public async Task PriceManager_Update_DoesNotPriceWhenAnyConfiguredGeofenceDoesNotExist()
+    {
+        using var context = CreateMultipleGeofenceProcesses();
+
+        await RunUpdateWithGeofences(context, geofenceId: null, geofenceIds: new List<int> { 1, 99 });
+
+        Assert.That(context.ChargingProcesses.Any(x => x.Cost.HasValue), Is.False, "no charge should be priced when the configured geofence list contains a missing geofence");
+    }
+
+    [Test]
+    public async Task PriceManager_Update_DoesNotPriceWhenAnyConfiguredGeofenceHasCostSet()
+    {
+        using var context = CreateMultipleGeofenceProcesses();
+        context.Geofences.Single(x => x.Id == 4).CostPerUnit = 0.5m;
+        context.SaveChanges();
+
+        await RunUpdateWithGeofences(context, geofenceId: null, geofenceIds: new List<int> { 1, 4 });
+
+        Assert.That(context.ChargingProcesses.Any(x => x.Cost.HasValue), Is.False, "no charge should be priced when any configured geofence has a fixed cost set in TeslaMate");
+    }
+
     /// <summary>
     /// The behaviour lives in the seam between the manager and the limiter, so these two wire the real
     /// limiter in rather than a mock. Charges that fit the limit between them must not be reported as
@@ -1029,7 +1082,12 @@ public class PriceManagerTests
         return context;
     }
 
-    private async Task RunUpdateWithGeofenceId(TeslaMateDbContext context, int? geofenceId)
+    private Task RunUpdateWithGeofenceId(TeslaMateDbContext context, int? geofenceId)
+    {
+        return RunUpdateWithGeofences(context, geofenceId, null);
+    }
+
+    private async Task RunUpdateWithGeofences(TeslaMateDbContext context, int? geofenceId, List<int> geofenceIds)
     {
         var mockRateLimitHelper = new Mock<IRateLimitHelper>();
         mockRateLimitHelper.Setup(x => x.HasReachedRateLimit()).Returns(false);
@@ -1050,6 +1108,7 @@ public class PriceManagerTests
         _mocker.Use(Options.Create(new TeslaMateOptions
         {
             GeofenceId = geofenceId,
+            GeofenceIds = geofenceIds == null ? null : string.Join(",", geofenceIds),
             Phases = 1,
             MatchingStartToleranceMinutes = 30,
             MatchingEndToleranceMinutes = 120,
@@ -1060,6 +1119,41 @@ public class PriceManagerTests
 
         _subject = _mocker.CreateInstance<PriceManager>();
         await _subject.Update();
+    }
+
+    private static TeslaMateDbContext CreateMultipleGeofenceProcesses()
+    {
+        var context = CreateInMemoryContext();
+        context.Geofences.AddRange(
+            new Geofence { Id = 1, Name = "Home" },
+            new Geofence { Id = 4, Name = "Tianhui" },
+            new Geofence { Id = 2, Name = "Other" });
+
+        foreach (var (processId, geofenceId) in new (int ProcessId, int? GeofenceId)[] { (1, 1), (2, 4), (3, 2), (4, null) })
+        {
+            var charge = new Charge
+            {
+                Id = processId,
+                ChargeEnergyAdded = 1,
+                ChargerPower = 1,
+#pragma warning disable CS0618
+                DateInternal = DateTime.UtcNow.AddHours(-2)
+#pragma warning restore CS0618
+            };
+            var processEntity = new ChargingProcess
+            {
+                Id = processId,
+                GeofenceId = geofenceId,
+                StartDate = DateTime.UtcNow.AddHours(-2),
+                EndDate = DateTime.UtcNow.AddHours(-1),
+                Charges = new List<Charge> { charge }
+            };
+            charge.ChargingProcess = processEntity;
+            context.ChargingProcesses.Add(processEntity);
+        }
+
+        context.SaveChanges();
+        return context;
     }
 
     private static TeslaMateDbContext CreateInMemoryContext()

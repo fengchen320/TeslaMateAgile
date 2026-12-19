@@ -9,7 +9,7 @@ namespace TeslaMateAgile.Services;
 
 public class FixedPriceWeeklyService : IDynamicPriceDataService
 {
-    private readonly Dictionary<DayOfWeek, List<FixedPriceWeekly>> _fixedPrices;
+    private readonly Dictionary<int, Dictionary<DayOfWeek, List<FixedPriceWeekly>>> _fixedPricesByMonth;
 
     public FixedPriceWeeklyService(
         IOptions<FixedPriceWeeklyOptions> options
@@ -19,7 +19,7 @@ public class FixedPriceWeeklyService : IDynamicPriceDataService
         {
             throw new ArgumentException($"Invalid TimeZone {options.Value.TimeZone}", nameof(options.Value.TimeZone));
         }
-        _fixedPrices = GetFixedPrices(options.Value);
+        _fixedPricesByMonth = GetFixedPrices(options.Value);
     }
 
     public Task<PriceData> GetPriceData(DateTimeOffset from, DateTimeOffset to)
@@ -51,7 +51,7 @@ public class FixedPriceWeeklyService : IDynamicPriceDataService
 
         var prices = new List<Price>();
 
-        var fixedPricesForDay = _fixedPrices[date.DayOfWeek];
+        var fixedPricesForDay = _fixedPricesByMonth[date.Month][date.DayOfWeek];
 
         decimal? crossoverPrice = null;
         foreach (var fixedPrice in fixedPricesForDay)
@@ -145,12 +145,18 @@ public class FixedPriceWeeklyService : IDynamicPriceDataService
         public decimal Value { get; set; }
     }
 
-    private static readonly Regex FixedPriceWeeklyRegex = new Regex("(?<days>[a-zA-Z,-]+)(=(?<fromHour>\\d\\d):(?<fromMinute>\\d\\d)-(?<toHour>\\d\\d):(?<toMinute>\\d\\d))?=(?<value>.+)");
+    private static readonly Regex FixedPriceWeeklyRegex = new Regex("^(?:(?<months>\\d+(?:-\\d+)?(?:,\\d+(?:-\\d+)?)*)@)?(?<days>[a-zA-Z,-]+)(=(?<fromHour>\\d\\d):(?<fromMinute>\\d\\d)-(?<toHour>\\d\\d):(?<toMinute>\\d\\d))?=(?<value>.+)$");
     private readonly TimeZoneInfo _timeZone;
 
-    private Dictionary<DayOfWeek, List<FixedPriceWeekly>> GetFixedPrices(FixedPriceWeeklyOptions options)
+    private Dictionary<int, Dictionary<DayOfWeek, List<FixedPriceWeekly>>> GetFixedPrices(FixedPriceWeeklyOptions options)
     {
-        var fixedPricesDict = new Dictionary<DayOfWeek, List<FixedPriceWeekly>>();
+        var fixedPricesByMonth = new Dictionary<int, Dictionary<DayOfWeek, List<FixedPriceWeekly>>>();
+        for (var month = 1; month <= 12; month++)
+        {
+            fixedPricesByMonth[month] = new Dictionary<DayOfWeek, List<FixedPriceWeekly>>();
+        }
+
+        var hasMonthScopedPrices = false;
 
         foreach (var price in options.Prices)
         {
@@ -193,6 +199,16 @@ public class FixedPriceWeeklyService : IDynamicPriceDataService
             }
 
             var days = ParseDays(match.Groups["days"].Value);
+            List<int> months;
+            if (match.Groups["months"].Success)
+            {
+                hasMonthScopedPrices = true;
+                months = ParseMonths(match.Groups["months"].Value);
+            }
+            else
+            {
+                months = Enumerable.Range(1, 12).ToList();
+            }
 
             var fixedPrice = new FixedPriceWeekly
             {
@@ -203,75 +219,139 @@ public class FixedPriceWeeklyService : IDynamicPriceDataService
                 Value = value
             };
 
-            foreach (var day in days)
+            foreach (var month in months)
             {
-                if (!fixedPricesDict.ContainsKey(day))
+                var fixedPricesDict = fixedPricesByMonth[month];
+                foreach (var day in days)
                 {
-                    fixedPricesDict[day] = new List<FixedPriceWeekly>();
+                    if (!fixedPricesDict.ContainsKey(day))
+                    {
+                        fixedPricesDict[day] = new List<FixedPriceWeekly>();
+                    }
+                    fixedPricesDict[day].Add(fixedPrice);
                 }
-                fixedPricesDict[day].Add(fixedPrice);
             }
         }
 
-        // Validate that all days of the week are covered
+        if (hasMonthScopedPrices && Enumerable.Range(1, 12).Any(month => !fixedPricesByMonth[month].Any()))
+        {
+            throw new ArgumentException("Invalid fixed price data, does not cover the entire year");
+        }
+
         var allDays = Enum.GetValues(typeof(DayOfWeek)).Cast<DayOfWeek>();
-        if (!allDays.All(day => fixedPricesDict.ContainsKey(day)))
-        {
-            throw new ArgumentException("Invalid fixed price data, does not cover the entire week");
-        }
 
-        // Validate that each day covers the entire 24 hours
-        foreach (var day in fixedPricesDict.Keys)
+        foreach (var month in Enumerable.Range(1, 12))
         {
-            // if a full day one, skip
-            if (fixedPricesDict[day].Any(x => !x.FromHour.HasValue || !x.FromMinute.HasValue || !x.ToHour.HasValue || !x.ToMinute.HasValue))
+            var fixedPricesDict = fixedPricesByMonth[month];
+
+            // Validate that all days of the week are covered
+            if (!allDays.All(day => fixedPricesDict.ContainsKey(day)))
             {
-                // Verify there are no other prices for the day
-                if (fixedPricesDict[day].Count > 1)
+                throw new ArgumentException("Invalid fixed price data, does not cover the entire week");
+            }
+
+            // Validate that each day covers the entire 24 hours
+            foreach (var day in fixedPricesDict.Keys)
+            {
+                // if a full day one, skip
+                if (fixedPricesDict[day].Any(x => !x.FromHour.HasValue || !x.FromMinute.HasValue || !x.ToHour.HasValue || !x.ToMinute.HasValue))
                 {
-                    throw new ArgumentException("Invalid fixed price data, other prices specified for full day price");
+                    // Verify there are no other prices for the day
+                    if (fixedPricesDict[day].Count > 1)
+                    {
+                        throw new ArgumentException("Invalid fixed price data, other prices specified for full day price");
+                    }
+                    continue;
                 }
-                continue;
-            }
 
-            var dayPrices = fixedPricesDict[day].OrderBy(x => x.FromHour).ThenBy(x => x.FromMinute).ToList();
-            var totalHours = 0M;
-            for (var i = 0; i < dayPrices.Count; i++)
-            {
-                var fromHours = dayPrices[i].FromHour.Value + (dayPrices[i].FromMinute.Value / 60M);
-                var toHours = dayPrices[i].ToHour.Value + (dayPrices[i].ToMinute.Value / 60M);
-                if (fromHours > toHours)
+                var dayPrices = fixedPricesDict[day].OrderBy(x => x.FromHour).ThenBy(x => x.FromMinute).ToList();
+                var totalHours = 0M;
+                for (var i = 0; i < dayPrices.Count; i++)
                 {
-                    toHours += 24;
+                    var fromHours = dayPrices[i].FromHour.Value + (dayPrices[i].FromMinute.Value / 60M);
+                    var toHours = dayPrices[i].ToHour.Value + (dayPrices[i].ToMinute.Value / 60M);
+                    if (fromHours > toHours)
+                    {
+                        toHours += 24;
+                    }
+                    totalHours += toHours - fromHours;
                 }
-                totalHours += toHours - fromHours;
-            }
-            if (totalHours < 24)
-            {
-                throw new ArgumentException("Invalid fixed price data, does not cover the full 24 hours");
-            }
-            else if (totalHours > 24)
-            {
-                throw new ArgumentException("Invalid fixed price data, covers more than 24 hours");
-            }
-        }
-
-        // Validate that the prices are continuous and do not overlap or have gaps
-        foreach (var day in fixedPricesDict.Keys)
-        {
-            var dayPrices = fixedPricesDict[day].OrderBy(x => x.FromHour).ThenBy(x => x.FromMinute).ToList();
-            for (var i = 1; i < dayPrices.Count; i++)
-            {
-                var previousPrice = dayPrices[i - 1];
-                var currentPrice = dayPrices[i];
-                if (previousPrice.ToHour != currentPrice.FromHour || previousPrice.ToMinute != currentPrice.FromMinute)
+                if (totalHours < 24)
                 {
-                    throw new ArgumentException("Invalid fixed price data, prices are not continuous");
+                    throw new ArgumentException("Invalid fixed price data, does not cover the full 24 hours");
+                }
+                else if (totalHours > 24)
+                {
+                    throw new ArgumentException("Invalid fixed price data, covers more than 24 hours");
                 }
             }
+
+            // Validate that the prices are continuous and do not overlap or have gaps
+            foreach (var day in fixedPricesDict.Keys)
+            {
+                var dayPrices = fixedPricesDict[day].OrderBy(x => x.FromHour).ThenBy(x => x.FromMinute).ToList();
+                for (var i = 1; i < dayPrices.Count; i++)
+                {
+                    var previousPrice = dayPrices[i - 1];
+                    var currentPrice = dayPrices[i];
+                    if (previousPrice.ToHour != currentPrice.FromHour || previousPrice.ToMinute != currentPrice.FromMinute)
+                    {
+                        throw new ArgumentException("Invalid fixed price data, prices are not continuous");
+                    }
+                }
+            }
         }
 
-        return fixedPricesDict;
+        return fixedPricesByMonth;
+    }
+
+    private List<int> ParseMonths(string months)
+    {
+        var monthList = new List<int>();
+        foreach (var monthRange in months.Split(','))
+        {
+            if (monthRange.Contains('-'))
+            {
+                var rangeParts = monthRange.Split('-');
+                var startMonth = ParseMonth(rangeParts[0]);
+                var endMonth = ParseMonth(rangeParts[1]);
+
+                if (startMonth <= endMonth)
+                {
+                    for (var month = startMonth; month <= endMonth; month++)
+                    {
+                        monthList.Add(month);
+                    }
+                }
+                else
+                {
+                    for (var month = startMonth; month <= 12; month++)
+                    {
+                        monthList.Add(month);
+                    }
+                    for (var month = 1; month <= endMonth; month++)
+                    {
+                        monthList.Add(month);
+                    }
+                }
+            }
+            else
+            {
+                monthList.Add(ParseMonth(monthRange));
+            }
+        }
+
+        return monthList;
+    }
+
+    private int ParseMonth(string month)
+    {
+        if (!int.TryParse(month, out var parsedMonth) || parsedMonth < 1 || parsedMonth > 12)
+        {
+            throw new ArgumentException($"Invalid month: {month}", nameof(month));
+        }
+
+        return parsedMonth;
     }
 
     private List<DayOfWeek> ParseDays(string days)

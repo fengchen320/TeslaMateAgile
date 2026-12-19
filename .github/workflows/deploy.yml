@@ -3,6 +3,7 @@ on:
   workflow_dispatch: {}
 jobs:
   deploy:
+    if: false # Upstream deployment disabled in this fork
     name: Deploy
     runs-on: ubuntu-latest
     steps:

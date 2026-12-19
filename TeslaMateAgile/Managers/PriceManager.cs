@@ -36,25 +36,54 @@ public class PriceManager : IPriceManager
 
     public async Task Update()
     {
-        var geofenceId = _teslaMateOptions.GeofenceId;
+        var geofenceIds = new List<int>();
+        if (_teslaMateOptions.GeofenceId.HasValue)
+        {
+            geofenceIds.Add(_teslaMateOptions.GeofenceId.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(_teslaMateOptions.GeofenceIds))
+        {
+            foreach (var geofenceIdText in _teslaMateOptions.GeofenceIds.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (!int.TryParse(geofenceIdText, out var parsedGeofenceId) || parsedGeofenceId < 1)
+                {
+                    _logger.LogWarning("Configured geofence id '{GeofenceId}' is not a valid positive integer", geofenceIdText);
+                    return;
+                }
+                if (!geofenceIds.Contains(parsedGeofenceId))
+                {
+                    geofenceIds.Add(parsedGeofenceId);
+                }
+            }
+        }
+
         string location;
 
-        if (geofenceId.HasValue)
+        if (geofenceIds.Any())
         {
-            var geofence = await _context.Geofences.FirstOrDefaultAsync(x => x.Id == geofenceId.Value);
-
-            if (geofence == null)
+            var geofences = new List<Geofence>();
+            foreach (var geofenceId in geofenceIds)
             {
-                _logger.LogWarning("Configured geofence id does not exist in the TeslaMate database, make sure you have entered the correct id");
-                return;
-            }
-            else if (geofence.CostPerUnit.HasValue)
-            {
-                _logger.LogWarning("Configured geofence '{Name}' (id: {Id}) should not have a cost set in TeslaMate as this may override TeslaMateAgile calculation", geofence.Name, geofence.Id);
-                return;
+                var geofence = await _context.Geofences.FirstOrDefaultAsync(x => x.Id == geofenceId);
+
+                if (geofence == null)
+                {
+                    _logger.LogWarning("Configured geofence id does not exist in the TeslaMate database, make sure you have entered the correct id");
+                    return;
+                }
+                else if (geofence.CostPerUnit.HasValue)
+                {
+                    _logger.LogWarning("Configured geofence '{Name}' (id: {Id}) should not have a cost set in TeslaMate as this may override TeslaMateAgile calculation", geofence.Name, geofence.Id);
+                    return;
+                }
+
+                geofences.Add(geofence);
             }
 
-            location = $"in the '{geofence.Name}' geofence (id: {geofence.Id})";
+            location = geofences.Count == 1
+                ? $"in the '{geofences[0].Name}' geofence (id: {geofences[0].Id})"
+                : $"in the geofences with ids: {string.Join(", ", geofenceIds)}";
         }
         else
         {
@@ -65,8 +94,8 @@ public class PriceManager : IPriceManager
             .Include(x => x.Charges)
             .Where(x => x.EndDate.HasValue && !x.Cost.HasValue);
 
-        query = geofenceId.HasValue
-            ? query.Where(x => x.GeofenceId == geofenceId.Value)
+        query = geofenceIds.Any()
+            ? query.Where(x => x.GeofenceId.HasValue && geofenceIds.Contains(x.GeofenceId.Value))
             : query.Where(x => x.GeofenceId == null);
 
         if (_teslaMateOptions.LookbackDays.HasValue)

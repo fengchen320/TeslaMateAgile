@@ -10,7 +10,7 @@ WORKDIR /app
 
 FROM base AS final
 ARG TARGETARCH
-LABEL org.opencontainers.image.source="https://github.com/AmyJeanes/TeslaMateAgile" \
+LABEL org.opencontainers.image.source="https://github.com/fengchen320/TeslaMateAgile" \
       org.opencontainers.image.licenses="MIT"
 COPY ${TARGETARCH}/ .
 ENTRYPOINT ["dotnet", "TeslaMateAgile.dll"]

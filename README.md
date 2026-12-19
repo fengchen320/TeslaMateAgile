@@ -25,7 +25,7 @@ If you have used the [TeslaMate Docker install guide](https://docs.teslamate.org
 services:
 
   teslamateagile:
-    image: ghcr.io/amyjeanes/teslamateagile:latest
+    image: ghcr.io/fengchen320/teslamateagile:latest
     restart: always
     environment:
       - DATABASE_USER=teslamate
@@ -45,13 +45,16 @@ See below for how to configure the environment variables appropriately
 ```yaml
 - TeslaMate__UpdateIntervalSeconds=3600 # Scan interval for finished charges, should not exceed lookback days if set
 - TeslaMate__GeofenceId=1 # You can get this by editing the Geofence inside TeslaMate and getting it from the url 
+- TeslaMate__GeofenceIds=1,4 # Optional: comma-separated geofences sharing the same tariff
 ```
 
-`TeslaMate__GeofenceId` may be left unset, in which case charges that did not happen inside **any** geofence are priced instead. This is intended for public charging, where the provider knows what the session cost but TeslaMate has no geofence to attach it to.
+`TeslaMate__GeofenceId` and/or `TeslaMate__GeofenceIds` may be left unset, in which case charges that did not happen inside **any** geofence are priced instead. This is intended for public charging, where the provider knows what the session cost but TeslaMate has no geofence to attach it to.
 
 Only Monta reports what a session actually cost. Every other provider derives a price from your own tariff, so with one of those an ungeofenced charge is priced at your home rate rather than what you actually paid.
 
-Note that unset means *outside every geofence*, not *every charge*. Setting a geofence id never picks up ungeofenced charges, and leaving it unset never touches charges inside a geofence, so you can run one instance per case without them overwriting each other.
+Use `TeslaMate__GeofenceIds` to price several geofenced locations with the same tariff in one instance, for example `TeslaMate__GeofenceIds=1,4`. It can be combined with `TeslaMate__GeofenceId`; duplicate IDs are ignored. Every configured geofence must exist in TeslaMate and must not have a cost set.
+
+Note that unset means *outside every geofence*, not *every charge*. Setting any geofence id never picks up ungeofenced charges, and leaving them all unset never touches charges inside a geofence.
 
 ### Octopus Energy
 ```yaml
@@ -96,6 +99,35 @@ The Fixed Price Weekly provider is similar to the Fixed Price provider but allow
 - FixedPriceWeekly__Prices__5=Sun=12:00-18:00=0.1559
 - FixedPriceWeekly__Prices__6=Sun=18:00-08:00=0.04
 - FixedPriceWeekly__Prices__7=Sun=08:00-12:00=0.1559
+```
+
+Prices can be limited to months with an optional `<months>@` prefix. Both month and day selectors accept comma-separated values and inclusive ranges; month ranges may wrap across the year (for example `12-2@...`). If any price line has a month selector, all twelve months must be covered. Lines without a month selector apply to all months. Every month must still provide continuous 24-hour coverage for every day of the week.
+
+This makes seasonal time-of-use tariffs possible. For example, the Sichuan residential charging-pile combined-meter tariff (Asia/Shanghai):
+
+```yaml
+- TeslaMate__EnergyProvider=FixedPriceWeekly
+- FixedPriceWeekly__TimeZone=Asia/Shanghai
+# Winter (December, January, February)
+- FixedPriceWeekly__Prices__0=12,1,2@Mon-Sun=00:00-08:00=0.23606
+- FixedPriceWeekly__Prices__1=12,1,2@Mon-Sun=08:00-10:00=0.5464
+- FixedPriceWeekly__Prices__2=12,1,2@Mon-Sun=10:00-12:00=0.85674
+- FixedPriceWeekly__Prices__3=12,1,2@Mon-Sun=12:00-16:00=0.5464
+- FixedPriceWeekly__Prices__4=12,1,2@Mon-Sun=16:00-22:00=0.85674
+- FixedPriceWeekly__Prices__5=12,1,2@Mon-Sun=22:00-00:00=0.5464
+# Spring/Autumn (March-June, October-November)
+- FixedPriceWeekly__Prices__6=3-6,10-11@Mon-Sun=22:00-08:00=0.23606
+- FixedPriceWeekly__Prices__7=3-6,10-11@Mon-Sun=08:00-10:00=0.5464
+- FixedPriceWeekly__Prices__8=3-6,10-11@Mon-Sun=10:00-12:00=0.85674
+- FixedPriceWeekly__Prices__9=3-6,10-11@Mon-Sun=12:00-17:00=0.5464
+- FixedPriceWeekly__Prices__10=3-6,10-11@Mon-Sun=17:00-22:00=0.85674
+# Summer (July-September)
+- FixedPriceWeekly__Prices__11=7-9@Mon-Sun=01:00-07:00=0.23606
+- FixedPriceWeekly__Prices__12=7-9@Mon-Sun=07:00-11:00=0.5464
+- FixedPriceWeekly__Prices__13=7-9@Mon-Sun=11:00-18:00=0.85674
+- FixedPriceWeekly__Prices__14=7-9@Mon-Sun=18:00-20:00=0.5464
+- FixedPriceWeekly__Prices__15=7-9@Mon-Sun=20:00-23:00=0.85674
+- FixedPriceWeekly__Prices__16=7-9@Mon-Sun=23:00-01:00=0.5464
 ```
 
 ### aWATTar
@@ -380,12 +412,12 @@ If you are seeing a warning in the logs like this:
 warn: TeslaMateAgile.PriceService[0] You are using an outdated docker repository. See GitHub for more information: https://github.com/AmyJeanes/TeslaMateAgile#why-am-i-seeing-a-warning-about-using-a-legacy-docker-image
 ```
 
-This is because you are using the old `mattjeanes/teslamateagile` Docker image. Please switch to the new  `ghcr.io/amyjeanes/teslamateagile` image in your Docker environment.
+This is because you are using the old `mattjeanes/teslamateagile` Docker image. Please switch to the new  `ghcr.io/fengchen320/teslamateagile` image in your Docker environment.
 
 If using a `docker-compose.yml` file, change the `image:` line to:
 
 ```yaml
 services:
   teslamateagile:
-    image: ghcr.io/amyjeanes/teslamateagile:latest
+    image: ghcr.io/fengchen320/teslamateagile:latest
 ```

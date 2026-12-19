@@ -33,7 +33,10 @@ jobs:
           VERSION=${GITHUB_REF#refs/tags/}
           INFORMATIONAL_VERSION=$VERSION
         else
-          VERSION=$(gh release list --json isLatest,tagName --jq '.[] | select(.isLatest)|.tagName')
+          VERSION=$(gh release list --json isLatest,tagName --jq '.[] | select(.isLatest)|.tagName' || true)
+          if [[ -z "$VERSION" ]]; then
+            VERSION="v0.0.0"
+          fi
           INFORMATIONAL_VERSION="$VERSION-edge-${GITHUB_SHA::8}"
         fi
         echo VERSION=$VERSION >> $GITHUB_OUTPUT
@@ -123,27 +126,11 @@ jobs:
             versions+=" latest"
           fi
         else
-          versions="edge"
+          versions="edge latest"
         fi
         echo "versions=$versions" >> $GITHUB_OUTPUT
       env:
         VERSION: ${{ steps.variables.outputs.VERSION }}
-
-    - name: Push Docker images (Deprecated - Docker Hub)
-      if: steps.tags.outcome == 'success'
-      run: |
-        echo $DOCKER_PASSWORD | docker login --username $DOCKER_USERNAME --password-stdin
-        tags=()
-        for ver in $VERSIONS; do tags+=(--tag "$DOCKER_USERNAME/teslamateagile:$ver"); done
-        docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 --file TeslaMateAgile/Dockerfile "${tags[@]}" \
-          --build-arg legacy_image_warning=true \
-          --label "org.opencontainers.image.version=$IMAGE_VERSION" --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-          --provenance false --push image
-      env:
-        DOCKER_USERNAME: ${{ vars.DOCKER_USERNAME }}
-        DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
-        VERSIONS: ${{ steps.tags.outputs.versions }}
-        IMAGE_VERSION: ${{ steps.variables.outputs.ASSEMBLY_INFORMATIONAL_VERSION }}
 
     # GHCR lists Buildx's own provenance as an unknown/unknown platform, and the attestation below covers it anyway
     # (https://github.com/orgs/community/discussions/45969)
@@ -151,9 +138,11 @@ jobs:
       id: push
       if: steps.tags.outcome == 'success'
       run: |
-        image=ghcr.io/amyjeanes/teslamateagile
+        owner="${GITHUB_REPOSITORY_OWNER,,}"
+        repo="${GITHUB_REPOSITORY#*/}"
+        image="ghcr.io/${owner}/${repo}"
         echo "image=$image" >> $GITHUB_OUTPUT
-        echo $GITHUB_TOKEN | docker login ghcr.io --username amyjeanes --password-stdin
+        echo $GITHUB_TOKEN | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
         tags=()
         for ver in $VERSIONS; do tags+=(--tag "$image:$ver"); done
         docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 --file TeslaMateAgile/Dockerfile "${tags[@]}" \
@@ -196,7 +185,7 @@ jobs:
       if: startsWith(github.ref, 'refs/tags/')
       
   deploy:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: false # Upstream deployment disabled in this fork
     name: Deploy
     runs-on: ubuntu-latest
     needs: [build]

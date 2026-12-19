@@ -12,6 +12,12 @@ public class TeslaMateOptions
     [Range(1, int.MaxValue)]
     public int? GeofenceId { get; set; }
 
+    /// <summary>
+    /// Comma-separated list of additional geofence IDs to price in the same TeslaMateAgile
+    /// instance. Combined with GeofenceId when both are set.
+    /// </summary>
+    public string GeofenceIds { get; set; }
+
     [Range(1, int.MaxValue)]
     public int UpdateIntervalSeconds { get; set; }
 

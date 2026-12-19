@@ -464,5 +464,158 @@ namespace TeslaMateAgile.Tests.Services
             var exception = Assert.Throws<ArgumentException>(() => Setup("Europe/London", fixedPrices));
             Assert.That(exception?.Message, Is.EqualTo("Invalid fromMinute: 60 (Parameter 'fromMinute')"));
         }
+
+        [Test]
+        public async Task FixedPriceWeeklyService_GetPriceData_SupportsSeasonalMonths()
+        {
+            var fixedPrices = new List<string>
+            {
+                "12,1,2@Mon-Sun=00:00-08:00=0.23606",
+                "12,1,2@Mon-Sun=08:00-10:00=0.5464",
+                "12,1,2@Mon-Sun=10:00-12:00=0.85674",
+                "12,1,2@Mon-Sun=12:00-16:00=0.5464",
+                "12,1,2@Mon-Sun=16:00-22:00=0.85674",
+                "12,1,2@Mon-Sun=22:00-00:00=0.5464",
+                "3-6,10-11@Mon-Sun=22:00-08:00=0.23606",
+                "3-6,10-11@Mon-Sun=08:00-10:00=0.5464",
+                "3-6,10-11@Mon-Sun=10:00-12:00=0.85674",
+                "3-6,10-11@Mon-Sun=12:00-17:00=0.5464",
+                "3-6,10-11@Mon-Sun=17:00-22:00=0.85674",
+                "7-9@Mon-Sun=01:00-07:00=0.23606",
+                "7-9@Mon-Sun=07:00-11:00=0.5464",
+                "7-9@Mon-Sun=11:00-18:00=0.85674",
+                "7-9@Mon-Sun=18:00-20:00=0.5464",
+                "7-9@Mon-Sun=20:00-23:00=0.85674",
+                "7-9@Mon-Sun=23:00-01:00=0.5464"
+            };
+            var service = Setup("Asia/Shanghai", fixedPrices);
+            var shanghai = TimeSpan.FromHours(8);
+
+            var winter = await service.GetPriceData(
+                new DateTimeOffset(2025, 1, 15, 0, 0, 0, shanghai),
+                new DateTimeOffset(2025, 1, 16, 0, 0, 0, shanghai));
+            AssertPrices(winter.Prices,
+                (Utc(2025, 1, 14, 16), Utc(2025, 1, 15, 0), 0.23606m),
+                (Utc(2025, 1, 15, 0), Utc(2025, 1, 15, 2), 0.5464m),
+                (Utc(2025, 1, 15, 2), Utc(2025, 1, 15, 4), 0.85674m),
+                (Utc(2025, 1, 15, 4), Utc(2025, 1, 15, 8), 0.5464m),
+                (Utc(2025, 1, 15, 8), Utc(2025, 1, 15, 14), 0.85674m),
+                (Utc(2025, 1, 15, 14), Utc(2025, 1, 15, 16), 0.5464m));
+
+            var spring = await service.GetPriceData(
+                new DateTimeOffset(2025, 3, 1, 0, 0, 0, shanghai),
+                new DateTimeOffset(2025, 3, 2, 0, 0, 0, shanghai));
+            AssertPrices(spring.Prices,
+                (Utc(2025, 2, 28, 16), Utc(2025, 3, 1, 0), 0.23606m),
+                (Utc(2025, 3, 1, 0), Utc(2025, 3, 1, 2), 0.5464m),
+                (Utc(2025, 3, 1, 2), Utc(2025, 3, 1, 4), 0.85674m),
+                (Utc(2025, 3, 1, 4), Utc(2025, 3, 1, 9), 0.5464m),
+                (Utc(2025, 3, 1, 9), Utc(2025, 3, 1, 14), 0.85674m),
+                (Utc(2025, 3, 1, 14), Utc(2025, 3, 1, 16), 0.23606m));
+
+            var summer = await service.GetPriceData(
+                new DateTimeOffset(2025, 7, 15, 0, 0, 0, shanghai),
+                new DateTimeOffset(2025, 7, 16, 0, 0, 0, shanghai));
+            AssertPrices(summer.Prices,
+                (Utc(2025, 7, 14, 16), Utc(2025, 7, 14, 17), 0.5464m),
+                (Utc(2025, 7, 14, 17), Utc(2025, 7, 14, 23), 0.23606m),
+                (Utc(2025, 7, 14, 23), Utc(2025, 7, 15, 3), 0.5464m),
+                (Utc(2025, 7, 15, 3), Utc(2025, 7, 15, 10), 0.85674m),
+                (Utc(2025, 7, 15, 10), Utc(2025, 7, 15, 12), 0.5464m),
+                (Utc(2025, 7, 15, 12), Utc(2025, 7, 15, 15), 0.85674m),
+                (Utc(2025, 7, 15, 15), Utc(2025, 7, 15, 16), 0.5464m));
+        }
+
+        [Test]
+        public async Task FixedPriceWeeklyService_GetPriceData_ChangesSeasonAtMonthBoundary()
+        {
+            var service = Setup("Asia/Shanghai", new List<string>
+            {
+                "6@Mon-Sun=0.30",
+                "7@Mon-Sun=0.40",
+                "1-5,8-12@Mon-Sun=0.10"
+            });
+            var shanghai = TimeSpan.FromHours(8);
+
+            var june30 = await service.GetPriceData(
+                new DateTimeOffset(2025, 6, 30, 0, 0, 0, shanghai),
+                new DateTimeOffset(2025, 7, 1, 0, 0, 0, shanghai));
+            AssertPrices(june30.Prices, (Utc(2025, 6, 29, 16), Utc(2025, 6, 30, 16), 0.30m));
+
+            var july1 = await service.GetPriceData(
+                new DateTimeOffset(2025, 7, 1, 0, 0, 0, shanghai),
+                new DateTimeOffset(2025, 7, 2, 0, 0, 0, shanghai));
+            AssertPrices(july1.Prices, (Utc(2025, 6, 30, 16), Utc(2025, 7, 1, 16), 0.40m));
+        }
+
+        [Test]
+        public async Task FixedPriceWeeklyService_GetPriceData_SupportsMonthRangeWrappingYear()
+        {
+            var service = Setup("Asia/Shanghai", new List<string>
+            {
+                "12-2@Mon-Sun=0.30",
+                "3-11@Mon-Sun=0.10"
+            });
+            var shanghai = TimeSpan.FromHours(8);
+
+            var january = await service.GetPriceData(
+                new DateTimeOffset(2025, 1, 1, 0, 0, 0, shanghai),
+                new DateTimeOffset(2025, 1, 2, 0, 0, 0, shanghai));
+            AssertPrices(january.Prices, (Utc(2024, 12, 31, 16), Utc(2025, 1, 1, 16), 0.30m));
+
+            var march = await service.GetPriceData(
+                new DateTimeOffset(2025, 3, 1, 0, 0, 0, shanghai),
+                new DateTimeOffset(2025, 3, 2, 0, 0, 0, shanghai));
+            AssertPrices(march.Prices, (Utc(2025, 2, 28, 16), Utc(2025, 3, 1, 16), 0.10m));
+        }
+
+        [Test]
+        public void FixedPriceWeeklyService_InvalidMonth()
+        {
+            var exception = Assert.Throws<ArgumentException>(() => Setup("Asia/Shanghai", new List<string> { "13@Mon-Sun=0.10" }));
+            Assert.That(exception?.Message, Is.EqualTo("Invalid month: 13 (Parameter 'month')"));
+        }
+
+        [Test]
+        public void FixedPriceWeeklyService_InvalidMonthFormat()
+        {
+            var exception = Assert.Throws<ArgumentException>(() => Setup("Asia/Shanghai", new List<string> { "Jul@Mon-Sun=0.10" }));
+            Assert.That(exception?.Message, Is.EqualTo("Failed to parse fixed price: Jul@Mon-Sun=0.10 (Parameter 'price')"));
+        }
+
+        [Test]
+        public void FixedPriceWeeklyService_SeasonalIncompleteYear()
+        {
+            var exception = Assert.Throws<ArgumentException>(() => Setup("Asia/Shanghai", new List<string> { "7-9@Mon-Sun=0.10" }));
+            Assert.That(exception?.Message, Is.EqualTo("Invalid fixed price data, does not cover the entire year"));
+        }
+
+        [Test]
+        public void FixedPriceWeeklyService_SeasonalIncompleteWeek()
+        {
+            var exception = Assert.Throws<ArgumentException>(() => Setup("Asia/Shanghai", new List<string> { "1-12@Mon-Fri=0.10" }));
+            Assert.That(exception?.Message, Is.EqualTo("Invalid fixed price data, does not cover the entire week"));
+        }
+
+        private static DateTimeOffset Utc(int year, int month, int day, int hour = 0, int minute = 0)
+        {
+            return new DateTimeOffset(year, month, day, hour, minute, 0, TimeSpan.Zero);
+        }
+
+        private static void AssertPrices(IEnumerable<Price> actualPrices, params (DateTimeOffset ValidFrom, DateTimeOffset ValidTo, decimal Value)[] expectedPrices)
+        {
+            var actual = actualPrices.OrderBy(x => x.ValidFrom).ToList();
+            Assert.That(actual, Has.Count.EqualTo(expectedPrices.Length));
+            for (var i = 0; i < expectedPrices.Length; i++)
+            {
+                var expected = expectedPrices[i];
+                Assert.Multiple(() =>
+                {
+                    Assert.That(actual[i].ValidFrom, Is.EqualTo(expected.ValidFrom), $"price {i} valid from");
+                    Assert.That(actual[i].ValidTo, Is.EqualTo(expected.ValidTo), $"price {i} valid to");
+                    Assert.That(actual[i].Value, Is.EqualTo(expected.Value), $"price {i} value");
+                });
+            }
+        }
     }
 }
